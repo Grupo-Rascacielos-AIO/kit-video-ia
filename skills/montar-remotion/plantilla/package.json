@@ -1,0 +1,16 @@
+{
+  "name": "mi-montaje",
+  "private": true,
+  "scripts": {
+    "estudio": "remotion studio",
+    "foto": "remotion still Montaje salida/foto.png",
+    "prueba": "remotion render Montaje salida/prueba.mp4 --scale=0.5",
+    "montar": "remotion render Montaje salida/final.mp4 --crf=17"
+  },
+  "dependencies": {
+    "@remotion/cli": "4.0.551",
+    "react": "19.2.3",
+    "react-dom": "19.2.3",
+    "remotion": "4.0.551"
+  }
+}
