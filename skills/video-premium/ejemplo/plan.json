@@ -1,0 +1,14 @@
+{
+  "video": "base.mov",
+  "alfa": "alfa",
+  "salida": "final.mp4",
+  "camara": [[0, 1.0], [7.5, 1.05]],
+  "efectos": [
+    {"tipo": "fondo", "i": 0, "f": 1.9},
+    {"tipo": "titular", "i": 0.2, "f": 1.9, "pequeno": "Calle del Olmo", "texto": "La casa que nadie miraba"},
+    {"tipo": "cambio", "i": 1.95},
+    {"tipo": "fotos", "i": 2.0, "f": 4.2, "fotos": [{"foto": "fotos/patio.jpg", "texto": "El patio"}, {"foto": "fotos/cocina.jpg", "texto": "La cocina"}]},
+    {"tipo": "dato", "i": 4.3, "f": 5.7, "a": 96, "despues": " m²", "pie": "en una sola planta"},
+    {"tipo": "lista", "i": 5.8, "f": 7.5, "puntos": [{"texto": "Colegio", "en": 5.9, "dato": "4 min"}, {"texto": "Mercado", "en": 6.4, "dato": "6 min"}, {"texto": "Metro", "en": 6.9, "dato": "9 min"}]}
+  ]
+}

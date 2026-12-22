@@ -1,0 +1,39 @@
+{
+  "name": "kit-video-ia",
+  "owner": {
+    "name": "kit-video-ia"
+  },
+  "metadata": {
+    "description": "Skills para agentes inmobiliarios: editar vídeo con tu propio estilo, vídeos animados, fotos y anuncios con IA, y Drive ordenado.",
+    "version": "1.0.0"
+  },
+  "plugins": [
+    {
+      "name": "video-ia",
+      "source": "./",
+      "description": "Las 8 skills del kit. Empieza por «Quiero mi estilo de vídeo».",
+      "version": "1.0.0",
+      "license": "MIT",
+      "homepage": "https://github.com/Grupo-Rascacielos-AIO/kit-video-ia",
+      "category": "video",
+      "keywords": [
+        "video",
+        "inmobiliaria",
+        "subtitulos",
+        "motion graphics",
+        "drive"
+      ],
+      "strict": false,
+      "skills": [
+        "./skills/mi-estilo",
+        "./skills/editar-video",
+        "./skills/tomas-de-recurso",
+        "./skills/video-premium",
+        "./skills/transiciones-ia",
+        "./skills/videos-animados",
+        "./skills/fotos-anuncios-ia",
+        "./skills/drive-ordenado"
+      ]
+    }
+  ]
+}

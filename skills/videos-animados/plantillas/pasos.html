@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Vídeo animado · plantilla pasos</title>
+<style>
+  body{margin:0;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;background:#26282c;color:#f1f1f1;font:15px system-ui,sans-serif}
+  canvas{display:block;max-width:96vw;max-height:calc(100vh - 80px)}
+  nav{display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:center;padding:0 10px 10px}
+  button{font:inherit;color:inherit;background:#3b3e44;border:0;border-radius:6px;padding:9px 14px;cursor:pointer}
+  button:focus-visible{outline:2px solid #fff}
+  #ver{background:#f1f1f1;color:#26282c;min-width:104px}
+</style>
+</head>
+<body>
+<canvas id="lienzo"></canvas>
+<nav><button id="ver">Reproducir</button><input id="barra" type="range" min="0" step="0.01" value="0" aria-label="Segundo">
+<button data-f="9:16">9:16</button><button data-f="1:1">1:1</button><button data-f="16:9">16:9</button><button id="guardar">Guardar vídeo</button></nav>
+<script>
+/* PLANTILLA «PASOS» · un proceso contado a mano: un camino que se dibuja y se para en cada paso. */
+
+/* ───────── 1 · TU ESTILO (sale de ~/.claude/mi-estilo-video.json) ───────── */
+const ESTILO = window.MI_ESTILO || {
+  colores: {fondo: '#DCE9F2', texto: '#1E2A44', acento: '#E0457B', segundo: '#FFFFFF'},
+  fuentes: {titulos: 'Caveat Brush', texto: 'Patrick Hand'},
+  textos: {mayusculas: false}, ritmo: 'medio'
+};
+/* ───────── 2 · TUS DATOS (de 3 a 5 pasos, 3 palabras cada uno) ───────── */
+const DATOS = window.MIS_DATOS || {
+  titulo: 'Vender tu casa en cuatro pasos', aviso: 'Plazos de ejemplo', cierre: '¿Empezamos por el uno?',
+  pasos: [{t: 'Poner precio', d: 'día 1'}, {t: 'Fotos y plano', d: 'semana 1'}, {t: 'Visitas en grupo', d: 'semana 3'}, {t: 'Firma en notaría', d: 'mes 3'}]
+};
+const VIDEO = {duracion: 10, fps: 30, formato: '9:16'};
+/* ───────── 3 · MOTOR (no hace falta tocarlo) ─────────
+   Todo se dibuja en un lienzo a partir del segundo «t». El mismo segundo da siempre la misma imagen. */
+const lienzo = document.getElementById('lienzo'), c = lienzo.getContext('2d');
+let W = 1080, H = 1920, U = 1;
+const FORMATOS = {'9:16': [1080, 1920], '1:1': [1080, 1080], '16:9': [1920, 1080]};
+const RITMO = {tranquilo: 1.35, medio: 1, rapido: 0.7}[ESTILO.ritmo] || 1;
+const TONO = ESTILO.colores, FT = ESTILO.fuentes.titulos, FX = ESTILO.fuentes.texto;
+const MAY = s => ESTILO.textos && ESTILO.textos.mayusculas ? String(s).toUpperCase() : String(s);
+
+const limitar = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
+const mezcla = (a, b, p) => a + (b - a) * p;
+const tramo = (t, a, dura) => limitar((t - a) / dura);               // de 0 a 1 entre a y a+dura
+const suave = p => p < .5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2;
+const frena = p => p >= 1 ? 1 : 1 - Math.pow(2, -10 * p);
+const azar = n => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
+const num = (v, dec = 0) => v.toFixed(dec).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+
+function tinta(hex, alfa = 1) {
+  const n = parseInt(hex.slice(1), 16);
+  return `rgba(${n >> 16},${n >> 8 & 255},${n & 255},${alfa})`;
+}
+function funde(a, b, p) {                                             // mezcla dos colores
+  const x = parseInt(a.slice(1), 16), y = parseInt(b.slice(1), 16);
+  return '#' + [16, 8, 0].map(k => Math.round(mezcla(x >> k & 255, y >> k & 255, p)).toString(16).padStart(2, '0')).join('');
+}
+function sobre(hex) {                                                 // claro u oscuro, lo que se lea encima
+  const n = parseInt(hex.slice(1), 16), l = .299 * (n >> 16) + .587 * (n >> 8 & 255) + .114 * (n & 255);
+  const luz = h => { const m = parseInt(h.slice(1), 16); return .299 * (m >> 16) + .587 * (m >> 8 & 255) + .114 * (m & 255); };
+  return [TONO.fondo, TONO.texto, TONO.segundo].sort((a, b) => Math.abs(luz(b) - l) - Math.abs(luz(a) - l))[0];
+}
+/* Zona segura: lo que NO tapan los botones ni el texto de Reels, TikTok o Shorts */
+function zona() {
+  if (H > W) return {x: 84, y: 230, w: W - 84 - 116, h: H - 230 - 400};
+  return {x: W * .07, y: H * .08, w: W * .86, h: H * .84};
+}
+const letra = (px, cual = FT) => { c.font = `${px}px "${cual}", system-ui, sans-serif`; };
+function partir(s, px, ancho, cual) {
+  letra(px, cual); const lineas = []; let l = '';
+  for (const p of String(s).split(/\s+/)) {
+    if (l && c.measureText(l + ' ' + p).width > ancho) { lineas.push(l); l = p; } else l = l ? l + ' ' + p : p;
+  }
+  if (l) lineas.push(l); return lineas;
+}
+/* El tamaño más grande que cabe en una caja: así un texto largo encoge y nunca se corta */
+function encajar(s, ancho, alto, max, cual = FT, inter = 1.02) {
+  let px = max;
+  for (; px > 18; px -= 2) {
+    const l = partir(s, px, ancho, cual);
+    if (l.length * px * inter <= alto && l.every(x => c.measureText(x).width <= ancho)) return {px, lineas: l};
+  }
+  return {px, lineas: partir(s, px, ancho, cual)};
+}
+function escribe(s, x, y, px, {cual = FT, color = TONO.texto, al = 'left', base = 'alphabetic', alfa = 1, aire = 0} = {}) {
+  letra(px, cual); c.save(); c.globalAlpha *= alfa; c.fillStyle = color; c.textAlign = al; c.textBaseline = base;
+  if (aire) c.letterSpacing = aire + 'px'; c.fillText(s, x, y); c.restore();
+}
+function etiqueta(s, x, y, px, {fondo = TONO.texto, color = TONO.fondo, al = 'left', alfa = 1} = {}) {
+  letra(px, FX); const w = c.measureText(s).width + px * 1.1, h = px * 1.75, x0 = al === 'left' ? x : al === 'right' ? x - w : x - w / 2;
+  c.save(); c.globalAlpha *= alfa; c.fillStyle = fondo; c.fillRect(x0, y, w, h);
+  escribe(s, x0 + px * .55, y + h * .53, px, {cual: FX, color, base: 'middle'}); c.restore(); return {x: x0, y, w, h};
+}
+function formato(f) { [W, H] = FORMATOS[f] || FORMATOS['9:16']; U = Math.min(W, H) / 1080; lienzo.width = W; lienzo.height = H; VIDEO.formato = f; }
+/* ───────── 4 · ESCENAS ───────── */
+const N = DATOS.pasos.length, T0 = 2.0, CADA = (7.6 - T0) / N;
+let vivo = 0;                                                          // el trazo cambia 8 veces por segundo
+const tiembla = (i, f) => (azar(i * 3.7 + vivo * 17) - .5) * f;
+
+function trazo(pts, hasta, color, grosor) {
+  const n = Math.max(2, Math.floor(pts.length * limitar(hasta))); c.strokeStyle = color; c.lineWidth = grosor; c.lineCap = c.lineJoin = 'round';
+  c.beginPath(); for (let i = 0; i < n; i++) { const x = pts[i][0] + tiembla(i, grosor * .5), y = pts[i][1] + tiembla(i + 50, grosor * .5); i ? c.lineTo(x, y) : c.moveTo(x, y); } c.stroke();
+}
+function papel(x, y, w, h, giro, relleno, semilla) {
+  c.save(); c.translate(x + w / 2, y + h / 2); c.rotate(giro); const p = [];
+  for (let k = 0; k <= 12; k++) p.push([-w / 2 + w * k / 12, -h / 2 + (azar(k + semilla) - .5) * 9 * U]);
+  for (let k = 0; k <= 5; k++) p.push([w / 2 + (azar(k + semilla + 20) - .5) * 9 * U, -h / 2 + h * k / 5]);
+  for (let k = 12; k >= 0; k--) p.push([-w / 2 + w * k / 12, h / 2 + (azar(k + semilla + 40) - .5) * 9 * U]);
+  for (let k = 5; k >= 0; k--) p.push([-w / 2 + (azar(k + semilla + 60) - .5) * 9 * U, -h / 2 + h * k / 5]);
+  c.shadowColor = tinta(TONO.texto, .28); c.shadowBlur = 22 * U; c.shadowOffsetY = 9 * U; c.fillStyle = relleno;
+  c.beginPath(); p.forEach((q, i) => i ? c.lineTo(q[0], q[1]) : c.moveTo(q[0], q[1])); c.fill(); c.shadowColor = 'transparent';
+}
+
+function pintar(t) {
+  const z = zona(), vert = H > W; vivo = Math.floor(t * 8);
+  c.setTransform(1, 0, 0, 1, 0, 0); c.globalAlpha = 1; c.fillStyle = TONO.fondo; c.fillRect(0, 0, W, H);
+  c.fillStyle = tinta(TONO.texto, .13); const paso = 60 * U;           // papel de puntos
+  for (let y = paso / 2; y < H; y += paso) for (let x = paso / 2; x < W; x += paso) c.fillRect(x, y, 4 * U, 4 * U);
+
+  // título: grande y luego arriba, pequeño
+  const sube = suave(tramo(t, 1.4, .6 * RITMO)), fin = suave(tramo(t, 7.9, .5));
+  const tg = encajar(MAY(DATOS.titulo), z.w, vert ? 760 : z.h * .7, 210 * U, FT, 1), tp = encajar(MAY(DATOS.titulo), z.w, vert ? 190 : z.h * .16, 96 * U, FT, 1);
+  if (sube < 1) { const e = tg; let k = 0; e.lineas.forEach((l, i) => { const palabras = l.split(' '); let x = z.x; letra(e.px);
+      for (const p of palabras) { const a = frena(tramo(t, .1 + k++ * .11, .3 * RITMO)); letra(e.px); const w = c.measureText(p + ' ').width;
+        if (a > 0) { c.save(); c.translate(x + w / 2, (vert ? 430 : z.y) + e.px * (.8 + i) - sube * 900 * U); c.scale(1.25 - .25 * a, 1.25 - .25 * a); c.rotate((1 - a) * -.12); escribe(p, 0, 0, e.px, {al: 'center', alfa: Math.min(1, a * 2) * (1 - sube)}); c.restore(); } x += w; } }); }
+  if (sube > .5 && fin < 1) tp.lineas.forEach((l, i) => escribe(l, z.x, z.y + tp.px * (.8 + i), tp.px, {alfa: (sube - .5) * 2 * (1 - fin)}));
+  if (fin > 0) { const e = encajar(MAY(DATOS.cierre), z.w, vert ? 215 : z.h * .18, 120 * U, FT, 1); e.lineas.forEach((l, i) => escribe(l, z.x, z.y + e.px * (.8 + i), e.px, {alfa: fin, color: TONO.texto})); }
+
+  // el camino y los pasos
+  const y0 = z.y + (vert ? 300 : z.h * .34), alto = z.y + z.h - y0, sitio = i => vert
+    ? {x: z.x + (i % 2 ? z.w * .30 : 0), y: y0 + alto * i / N, w: z.w * .70, h: alto / N * .70}
+    : {x: z.x + z.w * i / N, y: y0 + (i % 2 ? alto * .34 : 0), w: z.w / N * .84, h: alto * .46};
+  const nudo = i => { const s = sitio(i); return vert ? [i % 2 ? s.x - 74 * U : s.x + s.w + 74 * U, s.y + s.h / 2] : [s.x + s.w / 2, i % 2 ? s.y - 60 * U : s.y + s.h + 60 * U]; };
+  const camino = []; for (let i = 0; i < N - 1; i++) { const a = nudo(i), b = nudo(i + 1); for (let k = 0; k < 26; k++) { const p = k / 26, q = suave(p); camino.push(vert ? [mezcla(a[0], b[0], q), mezcla(a[1], b[1], p)] : [mezcla(a[0], b[0], p), mezcla(a[1], b[1], q)]); } }
+  camino.push(nudo(N - 1));
+  if (t > 1.7) for (let i = 0; i < N; i++) { const n = nudo(i); c.fillStyle = tinta(TONO.texto, .16 * tramo(t, 1.7, .4)); c.beginPath(); c.arc(n[0], n[1], 30 * U, 0, 7); c.fill(); }   // los pasos que faltan
+  const va = limitar((t - T0 - .2) / (CADA * (N - 1))); if (t > T0 + .2) trazo(camino, va, TONO.acento, 11 * U);
+  DATOS.pasos.forEach((p, i) => {
+    const a = frena(tramo(t, T0 + i * CADA, .4 * RITMO)); if (a <= 0) return; const s = sitio(i), giro = (i % 2 ? 1 : -1) * .022, bote = 1 + .18 * (1 - a);
+    c.save(); c.globalAlpha = Math.min(1, a * 3); c.translate(s.x + s.w / 2, s.y + s.h / 2); c.scale(bote, bote); c.translate(-s.x - s.w / 2, -s.y - s.h / 2);
+    papel(s.x, s.y, s.w, s.h, giro, TONO.segundo, i * 9 + 1);           // deja el origen en el centro del papel
+    const col = sobre(TONO.segundo), izq = -s.w / 2 + 34 * U, e = encajar(MAY(p.t), s.w - 68 * U, s.h * .56, 104 * U, FT, .96), hT = e.lineas.length * e.px * .96, q = Math.min(48 * U, s.h * .22), y = -(hT + q * 1.15) / 2;
+    e.lineas.forEach((l, k) => escribe(l, izq, y + e.px * (.8 + k * .96), e.px, {color: col}));
+    letra(q, FX); const qd = q * Math.min(1, (s.w - 68 * U) / c.measureText(p.d).width); escribe(p.d, izq, y + hT + q * .95, qd, {cual: FX, color: tinta(col, .72)}); c.restore();
+    const n = nudo(i), r = 46 * U; c.save(); c.globalAlpha = a; c.fillStyle = TONO.acento; c.beginPath(); for (let k = 0; k < 20; k++) { const g = k / 20 * 6.283; c.lineTo(n[0] + (r + tiembla(k + i * 30, 5 * U)) * Math.cos(g) * bote, n[1] + (r + tiembla(k + i * 40, 5 * U)) * Math.sin(g) * bote); } c.fill();
+    escribe(String(i + 1), n[0], n[1] + 3 * U, 64 * U, {al: 'center', base: 'middle', color: sobre(TONO.acento)}); c.restore();
+  });
+  if (fin > 0) { const n = nudo(0), r = 78 * U, pts = []; for (let k = 0; k < 44; k++) pts.push([n[0] + r * (1 + k * .003) * Math.cos(-2 + k * .155), n[1] + r * (1 + k * .003) * Math.sin(-2 + k * .155)]); trazo(pts, suave(tramo(t, 8.2, .7)), TONO.texto, 9 * U); }
+  if (DATOS.aviso) escribe(DATOS.aviso, z.x, z.y + z.h + (vert ? 34 : 22) * U, (vert ? 38 : 28) * U, {cual: FX, alfa: tramo(t, T0, .4), color: TONO.texto});
+}
+/* ───────── 5 · ARRANQUE Y MANDOS ───────── */
+window.VIDEO = VIDEO; window.pintar = pintar; window.formato = formato;
+formato(VIDEO.formato);
+window.listo = Promise.all([FT, FX].map(f => document.fonts.load(`80px "${f}"`).catch(() => 0))).then(() => { formato(VIDEO.formato); pintar(0); });
+let andando = false, inicio = 0;
+const barra = document.getElementById('barra'), boton = document.getElementById('ver');
+barra.max = VIDEO.duracion;
+function paso() {
+  if (!andando) return; const t = (performance.now() - inicio) / 1000;
+  if (t >= VIDEO.duracion) { andando = false; boton.textContent = 'Reproducir'; pintar(VIDEO.duracion - .001); return; }
+  barra.value = t; pintar(t); requestAnimationFrame(paso);
+}
+boton.onclick = () => { andando = !andando; boton.textContent = andando ? 'Parar' : 'Reproducir'; inicio = performance.now(); paso(); };
+barra.oninput = () => { andando = false; boton.textContent = 'Reproducir'; pintar(+barra.value); };
+// Guardar vídeo desde el navegador: lo reproduce una vez y lo descarga (si la página lo permite)
+const guardar = document.getElementById('guardar');
+if (!lienzo.captureStream || !window.MediaRecorder) guardar.remove();
+else guardar.onclick = () => {
+  const tipo = ['video/mp4;codecs=avc1.640028', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm'].find(x => MediaRecorder.isTypeSupported(x));
+  const g = new MediaRecorder(lienzo.captureStream(30), {mimeType: tipo, videoBitsPerSecond: 12e6}), trozos = [];
+  g.ondataavailable = e => trozos.push(e.data);
+  g.onstop = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(trozos, {type: tipo})); a.download = 'mi-video.' + (tipo.includes('mp4') ? 'mp4' : 'webm'); a.click(); guardar.textContent = 'Guardar vídeo'; guardar.disabled = false; };
+  guardar.disabled = true; guardar.textContent = 'Grabando…'; andando = false; const t0 = performance.now(); pintar(0); g.start();
+  (function uno() { const t = (performance.now() - t0) / 1000; pintar(Math.min(t, VIDEO.duracion - .001)); barra.value = t; t < VIDEO.duracion + .1 ? requestAnimationFrame(uno) : g.stop(); })();
+};
+document.querySelectorAll('[data-f]').forEach(b => b.onclick = () => { formato(b.dataset.f); pintar(+barra.value); });
+</script>
+</body>
+</html>

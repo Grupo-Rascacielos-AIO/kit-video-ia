@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Vídeo animado · plantilla torres</title>
+<style>
+  body{margin:0;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;background:#26282c;color:#f1f1f1;font:15px system-ui,sans-serif}
+  canvas{display:block;max-width:96vw;max-height:calc(100vh - 80px)}
+  nav{display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:center;padding:0 10px 10px}
+  button{font:inherit;color:inherit;background:#3b3e44;border:0;border-radius:6px;padding:9px 14px;cursor:pointer}
+  button:focus-visible{outline:2px solid #fff}
+  #ver{background:#f1f1f1;color:#26282c;min-width:104px}
+</style>
+</head>
+<body>
+<canvas id="lienzo"></canvas>
+<nav><button id="ver">Reproducir</button><input id="barra" type="range" min="0" step="0.01" value="0" aria-label="Segundo">
+<button data-f="9:16">9:16</button><button data-f="1:1">1:1</button><button data-f="16:9">16:9</button><button id="guardar">Guardar vídeo</button></nav>
+<script>
+/* PLANTILLA «TORRES» · ranking o comparativa. Cada dato es un edificio que crece planta a planta desde el suelo (cero). */
+
+/* ───────── 1 · TU ESTILO (sale de ~/.claude/mi-estilo-video.json) ───────── */
+const ESTILO = window.MI_ESTILO || {
+  colores: {fondo: '#FFC933', texto: '#14161B', acento: '#2743FF', segundo: '#FFFFFF'},
+  fuentes: {titulos: 'Barlow Condensed', texto: 'Barlow'},
+  textos: {mayusculas: true}, ritmo: 'medio'
+};
+/* ───────── 2 · TUS DATOS ───────── */
+const DATOS = window.MIS_DATOS || {
+  pregunta: '¿Qué reforma sube más el precio?',
+  final: 'Gana la cocina',
+  antes: '+', despues: ' %', decimales: 0,
+  porPlanta: 1, planta: '1 planta = 1 %',
+  fuente: 'Datos de ejemplo',
+  valores: [{nombre: 'Ventanas', valor: 3}, {nombre: 'Baño', valor: 5}, {nombre: 'Cocina', valor: 7}]
+};
+const VIDEO = {duracion: 9.5, fps: 30, formato: '9:16'};
+/* ───────── 3 · MOTOR (no hace falta tocarlo) ─────────
+   Todo se dibuja en un lienzo a partir del segundo «t». El mismo segundo da siempre la misma imagen. */
+const lienzo = document.getElementById('lienzo'), c = lienzo.getContext('2d');
+let W = 1080, H = 1920, U = 1;
+const FORMATOS = {'9:16': [1080, 1920], '1:1': [1080, 1080], '16:9': [1920, 1080]};
+const RITMO = {tranquilo: 1.35, medio: 1, rapido: 0.7}[ESTILO.ritmo] || 1;
+const TONO = ESTILO.colores, FT = ESTILO.fuentes.titulos, FX = ESTILO.fuentes.texto;
+const MAY = s => ESTILO.textos && ESTILO.textos.mayusculas ? String(s).toUpperCase() : String(s);
+
+const limitar = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
+const mezcla = (a, b, p) => a + (b - a) * p;
+const tramo = (t, a, dura) => limitar((t - a) / dura);               // de 0 a 1 entre a y a+dura
+const suave = p => p < .5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2;
+const frena = p => p >= 1 ? 1 : 1 - Math.pow(2, -10 * p);
+const azar = n => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
+const num = (v, dec = 0) => v.toFixed(dec).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+
+function tinta(hex, alfa = 1) {
+  const n = parseInt(hex.slice(1), 16);
+  return `rgba(${n >> 16},${n >> 8 & 255},${n & 255},${alfa})`;
+}
+function funde(a, b, p) {                                             // mezcla dos colores
+  const x = parseInt(a.slice(1), 16), y = parseInt(b.slice(1), 16);
+  return '#' + [16, 8, 0].map(k => Math.round(mezcla(x >> k & 255, y >> k & 255, p)).toString(16).padStart(2, '0')).join('');
+}
+function sobre(hex) {                                                 // claro u oscuro, lo que se lea encima
+  const n = parseInt(hex.slice(1), 16), l = .299 * (n >> 16) + .587 * (n >> 8 & 255) + .114 * (n & 255);
+  const luz = h => { const m = parseInt(h.slice(1), 16); return .299 * (m >> 16) + .587 * (m >> 8 & 255) + .114 * (m & 255); };
+  return [TONO.fondo, TONO.texto, TONO.segundo].sort((a, b) => Math.abs(luz(b) - l) - Math.abs(luz(a) - l))[0];
+}
+/* Zona segura: lo que NO tapan los botones ni el texto de Reels, TikTok o Shorts */
+function zona() {
+  if (H > W) return {x: 84, y: 230, w: W - 84 - 116, h: H - 230 - 400};
+  return {x: W * .07, y: H * .08, w: W * .86, h: H * .84};
+}
+const letra = (px, cual = FT) => { c.font = `${px}px "${cual}", system-ui, sans-serif`; };
+function partir(s, px, ancho, cual) {
+  letra(px, cual); const lineas = []; let l = '';
+  for (const p of String(s).split(/\s+/)) {
+    if (l && c.measureText(l + ' ' + p).width > ancho) { lineas.push(l); l = p; } else l = l ? l + ' ' + p : p;
+  }
+  if (l) lineas.push(l); return lineas;
+}
+/* El tamaño más grande que cabe en una caja: así un texto largo encoge y nunca se corta */
+function encajar(s, ancho, alto, max, cual = FT, inter = 1.02) {
+  let px = max;
+  for (; px > 18; px -= 2) {
+    const l = partir(s, px, ancho, cual);
+    if (l.length * px * inter <= alto && l.every(x => c.measureText(x).width <= ancho)) return {px, lineas: l};
+  }
+  return {px, lineas: partir(s, px, ancho, cual)};
+}
+function escribe(s, x, y, px, {cual = FT, color = TONO.texto, al = 'left', base = 'alphabetic', alfa = 1, aire = 0} = {}) {
+  letra(px, cual); c.save(); c.globalAlpha *= alfa; c.fillStyle = color; c.textAlign = al; c.textBaseline = base;
+  if (aire) c.letterSpacing = aire + 'px'; c.fillText(s, x, y); c.restore();
+}
+function etiqueta(s, x, y, px, {fondo = TONO.texto, color = TONO.fondo, al = 'left', alfa = 1} = {}) {
+  letra(px, FX); const w = c.measureText(s).width + px * 1.1, h = px * 1.75, x0 = al === 'left' ? x : al === 'right' ? x - w : x - w / 2;
+  c.save(); c.globalAlpha *= alfa; c.fillStyle = fondo; c.fillRect(x0, y, w, h);
+  escribe(s, x0 + px * .55, y + h * .53, px, {cual: FX, color, base: 'middle'}); c.restore(); return {x: x0, y, w, h};
+}
+function formato(f) { [W, H] = FORMATOS[f] || FORMATOS['9:16']; U = Math.min(W, H) / 1080; lienzo.width = W; lienzo.height = H; VIDEO.formato = f; }
+/* ───────── 4 · ESCENAS ───────── */
+const orden = [...DATOS.valores].sort((a, b) => a.valor - b.valor);
+const mayor = orden[orden.length - 1];
+const porPlanta = DATOS.porPlanta || [1, 2, 5, 10, 20, 50, 100, 500, 1000, 5000, 10000].find(x => mayor.valor / x <= 9) || mayor.valor / 9;
+const T0 = 1.95, HUECO = (6.3 - T0) / orden.length;
+const salto = p => p >= 1 ? 1 : 1 + 2.2 * Math.pow(p - 1, 3) + 1.2 * Math.pow(p - 1, 2);   // se pasa un pelo y vuelve
+
+function torre(d, i, t, x, suelo, ancho, altoPlanta, foco) {
+  const plantas = d.valor / porPlanta, n = Math.ceil(plantas), t1 = T0 + i * HUECO;
+  const cada = Math.min(.15 * RITMO, HUECO * .7 / n), gana = d === mayor;
+  let sale = 0;                                                        // cuántas plantas han salido ya del suelo
+  for (let k = 0; k < n; k++) sale += Math.min(1, plantas - k) * salto(tramo(t, t1 + k * cada, .34 * RITMO));
+  if (sale <= 0) return;
+  const apaga = gana ? 0 : foco, muro = funde(TONO.acento, TONO.fondo, apaga * .72), raya = funde(TONO.texto, TONO.fondo, apaga * .6);
+  const alto = sale * altoPlanta, techo = suelo - alto;
+  c.save(); c.beginPath(); c.rect(0, 0, W, suelo); c.clip();
+  for (let k = n - 1; k >= 0; k--) {                                   // la planta k, contando desde arriba
+    const h = altoPlanta * Math.min(1, plantas - k), y = techo + (plantas - Math.min(k + 1, plantas)) * altoPlanta;
+    if (y > suelo) continue;
+    c.fillStyle = muro; c.fillRect(x, y, ancho, h + 1);
+    c.fillStyle = funde(muro, TONO.texto, .2); c.fillRect(x + ancho * .8, y, ancho * .2, h + 1);
+    c.fillStyle = raya; c.fillRect(x, y, ancho, Math.max(3, 5 * U));
+    if (h < altoPlanta * .7) continue;
+    if (k === 0) {                                                     // portal
+      c.fillStyle = raya; c.fillRect(x + ancho * .3, y + h * .26, ancho * .2, h * .74 + 1);
+      c.fillStyle = TONO.fondo; c.fillRect(x + ancho * .1, y + h * .28, ancho * .13, h * .4); c.fillRect(x + ancho * .57, y + h * .28, ancho * .13, h * .4);
+    } else for (let v = 0; v < 3; v++) {                               // las ventanas se encienden en el que gana
+      const luz = gana ? tramo(t, 6.7 + azar(k * 5 + v) * 1.5, .15) : 0;
+      c.fillStyle = funde(TONO.fondo, TONO.segundo, luz); c.fillRect(x + ancho * (.1 + v * .235), y + h * .26, ancho * .13, h * .5);
+    }
+  }
+  c.restore();
+  const s = DATOS.antes + num(d.valor * limitar(sale / plantas), DATOS.decimales) + DATOS.despues;
+  const px = Math.min(ancho * .56, 160 * U) * (gana ? 1 + .14 * suave(foco) : 1);
+  letra(px); const f = Math.min(1, ancho * (gana ? 1.12 : 1.04) / c.measureText(s).width);
+  c.save(); c.beginPath(); c.rect(0, 0, W, suelo); c.clip();
+  escribe(s, x + ancho / 2, techo - px * .2, px * f, {al: 'center', color: funde(TONO.texto, TONO.fondo, apaga * .45)}); c.restore();
+}
+
+function coche(x, y, s) {
+  c.save(); c.translate(x, y); c.scale(s, s); c.fillStyle = TONO.acento;
+  c.beginPath(); c.moveTo(-95, 0); c.lineTo(-95, -34); c.lineTo(-58, -40); c.lineTo(-34, -74); c.lineTo(34, -74); c.lineTo(62, -40); c.lineTo(95, -32); c.lineTo(95, 0); c.fill();
+  c.fillStyle = TONO.segundo; c.beginPath(); c.moveTo(-46, -41); c.lineTo(-28, -65); c.lineTo(-4, -65); c.lineTo(-4, -41); c.fill();
+  c.beginPath(); c.moveTo(6, -41); c.lineTo(6, -65); c.lineTo(29, -65); c.lineTo(48, -41); c.fill(); c.fillRect(86, -30, 9, 11);
+  for (const r of [-54, 54]) { c.fillStyle = TONO.fondo; c.beginPath(); c.arc(r, 0, 20, 0, 7); c.fill(); c.fillStyle = TONO.texto; c.beginPath(); c.arc(r, 0, 9, 0, 7); c.fill(); }
+  c.restore();
+}
+
+function pintar(t) {
+  const z = zona(), vertical = H > W;
+  const suelo = vertical ? 1408 : z.y + z.h - 190 * U;
+  const foco = suave(tramo(t, 6.75, .7 * RITMO));                      // el final: manda el que gana
+  c.setTransform(1, 0, 0, 1, 0, 0); c.globalAlpha = 1; c.fillStyle = TONO.fondo; c.fillRect(0, 0, W, H);
+
+  // sol: cruza el cielo despacio y le da vida al fondo
+  const s = t / VIDEO.duracion, r = (vertical ? 250 : 190) * U;
+  c.fillStyle = TONO.segundo; c.beginPath();
+  c.arc(mezcla(W * .1, W * .86, s), mezcla(suelo + r * .5, vertical ? 720 : H * .3, Math.sin(s * Math.PI / 2)), r, 0, 7); c.fill();
+
+  // suelo macizo: el cero de todas las torres
+  const sube = suave(tramo(t, 1.25, .7 * RITMO)), ys = mezcla(H + 10, suelo, sube);
+
+  // titular: ocupa la pantalla y luego se recoge arriba
+  const grande = encajar(MAY(DATOS.pregunta), vertical ? W - 168 : z.w, vertical ? 1020 : z.h, vertical ? 300 : 290 * U, FT, .92);
+  const chico = encajar(MAY(DATOS.pregunta), z.w, vertical ? 250 : z.h * .2, 118 * U, FT, .96);
+  const enc = suave(tramo(t, 1.3, .62 * RITMO)), sale = tramo(t, 6.6, .3);
+  if (enc < 1) grande.lineas.forEach((l, i) => {
+    const p = tramo(t, .1 + i * .16 * RITMO, .5 * RITMO); if (p <= 0) return;
+    const y = (vertical ? 330 : z.y) + grande.px * (.84 + i * .92);
+    c.save(); c.beginPath(); enc ? c.rect(0, 0, W, H) : c.rect(0, y - grande.px * 1.02, W, grande.px * 1.28); c.clip();
+    escribe(l, z.x, y + (1 - frena(p)) * grande.px * 1.35 - enc * 1500 * U, grande.px, {color: i % 2 ? TONO.acento : TONO.texto}); c.restore();
+  });
+  if (t > 1.6 && sale < 1) chico.lineas.forEach((l, i) => {
+    const p = frena(tramo(t, 1.62 + i * .08, .5 * RITMO)), y = z.y + chico.px * (.84 + i * .96);
+    c.save(); c.beginPath(); c.rect(0, y - chico.px * .98, W, chico.px * 1.2); c.clip();
+    escribe(l, z.x, y + (1 - p) * chico.px * 1.3 - suave(sale) * chico.px * 1.4, chico.px); c.restore();
+  });
+  if (t > 6.7) {
+    const f = encajar(MAY(DATOS.final), z.w, vertical ? 330 : z.h * .24, 250 * U, FT, .9);
+    f.lineas.forEach((l, i) => { const p = frena(tramo(t, 6.8 + i * .14, .55 * RITMO)), y = z.y + f.px * (.84 + i * .9);
+      c.save(); c.beginPath(); c.rect(0, y - f.px * .98, W, f.px * 1.2); c.clip();
+      escribe(l, z.x, y + (1 - p) * f.px * 1.3, f.px, {color: TONO.texto}); c.restore(); });
+  }
+
+  // torres
+  const n = orden.length, util = vertical ? z.w : z.w * (n > 4 ? 1 : .72), x0 = z.x + (z.w - util) / 2;
+  const hueco = util * .08, ancho = (util - hueco * (n - 1)) / n;
+  const cielo = suelo - z.y - (vertical ? 380 : z.h * .26 + 70 * U) - 150 * U;
+  const altoPlanta = Math.min(cielo / (mayor.valor / porPlanta), 150 * U);
+  c.save();
+  const ig = orden.length - 1, xg = x0 + ig * (ancho + hueco) + ancho / 2, zoom = 1 + .035 * suave(tramo(t, 6.8, 2.7));
+  c.translate(xg, suelo); c.scale(zoom, zoom); c.translate(-xg, -suelo);
+  orden.forEach((d, i) => torre(d, i, t, x0 + i * (ancho + hueco), suelo, ancho, altoPlanta, foco));
+  c.restore();
+
+  c.fillStyle = TONO.texto; c.fillRect(0, ys, W, H - ys + 20);
+  const px = 70 * U, clara = sobre(TONO.texto);
+  orden.forEach((d, i) => {
+    const p = frena(tramo(t, T0 + i * HUECO - .15, .5 * RITMO)); if (p <= 0) return;
+    const e = encajar(MAY(d.nombre), ancho * 1.1, px * 1.1, px);
+    c.save(); c.beginPath(); c.rect(0, suelo, W, px * 1.7); c.clip();
+    escribe(e.lineas[0], x0 + i * (ancho + hueco) + ancho / 2, suelo + px * 1.25 - (1 - p) * px * 1.6, e.px, {al: 'center', color: clara, alfa: d === mayor ? 1 : mezcla(1, .5, foco)}); c.restore();
+  });
+  // la calle: relleno vivo para la parte que tapan los textos de la app
+  const calle = ys + (H - suelo) * (vertical ? .74 : .9), paso = 190 * U;
+  c.fillStyle = tinta(TONO.fondo, .55);
+  if (vertical) for (let x = -((t * 60) % paso); x < W + paso; x += paso) c.fillRect(x, calle, paso * .5, 9);
+  if (vertical) coche(mezcla(-160, W + 200, (t * .24 + .55) % 1), calle - 34, 1.15);
+  // leyenda y fuente: siempre a la vista en cuanto hay cifras
+  const v = frena(tramo(t, T0 - .1, .6));
+  if (v > 0) {
+    const y = suelo + (vertical ? 134 : 106) * U, q = (vertical ? 36 : 26) * U;
+    c.save(); c.globalAlpha = v; const e = etiqueta(DATOS.fuente, z.x, y, q, {fondo: TONO.fondo, color: sobre(TONO.fondo)});
+    if (DATOS.planta) escribe(DATOS.planta, z.x + z.w, y + e.h * .53, q, {cual: FX, color: clara, al: 'right', base: 'middle'});
+    c.restore();
+  }
+}
+/* ───────── 5 · ARRANQUE Y MANDOS ───────── */
+window.VIDEO = VIDEO; window.pintar = pintar; window.formato = formato;
+formato(VIDEO.formato);
+window.listo = Promise.all([FT, FX].map(f => document.fonts.load(`80px "${f}"`).catch(() => 0))).then(() => { formato(VIDEO.formato); pintar(0); });
+let andando = false, inicio = 0;
+const barra = document.getElementById('barra'), boton = document.getElementById('ver');
+barra.max = VIDEO.duracion;
+function paso() {
+  if (!andando) return; const t = (performance.now() - inicio) / 1000;
+  if (t >= VIDEO.duracion) { andando = false; boton.textContent = 'Reproducir'; pintar(VIDEO.duracion - .001); return; }
+  barra.value = t; pintar(t); requestAnimationFrame(paso);
+}
+boton.onclick = () => { andando = !andando; boton.textContent = andando ? 'Parar' : 'Reproducir'; inicio = performance.now(); paso(); };
+barra.oninput = () => { andando = false; boton.textContent = 'Reproducir'; pintar(+barra.value); };
+// Guardar vídeo desde el navegador: lo reproduce una vez y lo descarga (si la página lo permite)
+const guardar = document.getElementById('guardar');
+if (!lienzo.captureStream || !window.MediaRecorder) guardar.remove();
+else guardar.onclick = () => {
+  const tipo = ['video/mp4;codecs=avc1.640028', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm'].find(x => MediaRecorder.isTypeSupported(x));
+  const g = new MediaRecorder(lienzo.captureStream(30), {mimeType: tipo, videoBitsPerSecond: 12e6}), trozos = [];
+  g.ondataavailable = e => trozos.push(e.data);
+  g.onstop = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(trozos, {type: tipo})); a.download = 'mi-video.' + (tipo.includes('mp4') ? 'mp4' : 'webm'); a.click(); guardar.textContent = 'Guardar vídeo'; guardar.disabled = false; };
+  guardar.disabled = true; guardar.textContent = 'Grabando…'; andando = false; const t0 = performance.now(); pintar(0); g.start();
+  (function uno() { const t = (performance.now() - t0) / 1000; pintar(Math.min(t, VIDEO.duracion - .001)); barra.value = t; t < VIDEO.duracion + .1 ? requestAnimationFrame(uno) : g.stop(); })();
+};
+document.querySelectorAll('[data-f]').forEach(b => b.onclick = () => { formato(b.dataset.f); pintar(+barra.value); });
+</script>
+</body>
+</html>

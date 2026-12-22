@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Vídeo animado · plantilla plano</title>
+<style>
+  body{margin:0;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;background:#26282c;color:#f1f1f1;font:15px system-ui,sans-serif}
+  canvas{display:block;max-width:96vw;max-height:calc(100vh - 80px)}
+  nav{display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:center;padding:0 10px 10px}
+  button{font:inherit;color:inherit;background:#3b3e44;border:0;border-radius:6px;padding:9px 14px;cursor:pointer}
+  button:focus-visible{outline:2px solid #fff}
+  #ver{background:#f1f1f1;color:#26282c;min-width:104px}
+</style>
+</head>
+<body>
+<canvas id="lienzo"></canvas>
+<nav><button id="ver">Reproducir</button><input id="barra" type="range" min="0" step="0.01" value="0" aria-label="Segundo">
+<button data-f="9:16">9:16</button><button data-f="1:1">1:1</button><button data-f="16:9">16:9</button><button id="guardar">Guardar vídeo</button></nav>
+<script>
+/* PLANTILLA «PLANO» · ficha de una vivienda. El plano se dibuja solo, se levanta en 3D y entra el sol. */
+
+/* ───────── 1 · TU ESTILO (sale de ~/.claude/mi-estilo-video.json) ───────── */
+const ESTILO = window.MI_ESTILO || {
+  colores: {fondo: '#12302A', texto: '#EAF1E6', acento: '#FFD27A', segundo: '#5E9C86'},
+  fuentes: {titulos: 'Tenor Sans', texto: 'IBM Plex Mono'},
+  textos: {mayusculas: false}, ritmo: 'tranquilo'
+};
+/* ───────── 2 · TUS DATOS (medidas en metros, desde la esquina de arriba a la izquierda) ───────── */
+const DATOS = window.MIS_DATOS || {
+  titulo: 'Calle del Olmo, 14', aviso: 'Vivienda de ejemplo',
+  frase: 'Sol en el salón', cierre: '¿La vemos juntos?',
+  ficha: [{n: 82, u: 'm²'}, {n: 3, u: 'dorm.'}, {n: 4, u: 'planta', ord: 'ª'}],
+  ancho: 10, fondo: 8.2,
+  estancias: [
+    {nombre: 'Salón', x: 0, y: 0, w: 6, h: 4.6}, {nombre: 'Cocina', x: 6, y: 0, w: 4, h: 3}, {nombre: 'Baño', x: 6, y: 3, w: 4, h: 1.6},
+    {nombre: 'Dormitorio', x: 0, y: 4.6, w: 3.9, h: 3.6}, {nombre: 'Dormitorio', x: 3.9, y: 4.6, w: 3.1, h: 3.6}, {nombre: 'Dormitorio', x: 7, y: 4.6, w: 3, h: 3.6}],
+  puertas: [{x: 6, y: 1.2, v: 1, l: .9}, {x: 6, y: 3.4, v: 1, l: .8}, {x: 2.6, y: 4.6, v: 0, l: .8}, {x: 4.6, y: 4.6, v: 0, l: .8}, {x: 7.4, y: 4.6, v: 0, l: .8}],
+  ventanas: [{x: 0, y: .7, v: 1, l: 1.5}, {x: 0, y: 2.7, v: 1, l: 1.3}, {x: 7.2, y: 0, v: 0, l: 1.4}, {x: 1.2, y: 8.2, v: 0, l: 1.5}, {x: 4.7, y: 8.2, v: 0, l: 1.4}, {x: 7.8, y: 8.2, v: 0, l: 1.4}],
+  muebles: [[.35, 3.35, 2.6, .9, .55], [1.1, 1.75, 1.1, .7, .3], [4.1, .6, 1.2, 1.9, .55], [6.15, .12, 3.7, .6, .8], [9.1, 3.2, .7, 1.2, .5],
+    [.5, 6, 1.6, 2, .45], [5.2, 6.05, 1.5, 1.9, .45], [8.4, 6.05, 1.4, 1.9, .45], [4.05, 6.4, .5, 1.6, 1], [7.15, 6.4, .5, 1.6, 1]]
+};
+const VIDEO = {duracion: 10, fps: 30, formato: '9:16'};
+/* ───────── 3 · MOTOR (no hace falta tocarlo) ─────────
+   Todo se dibuja en un lienzo a partir del segundo «t». El mismo segundo da siempre la misma imagen. */
+const lienzo = document.getElementById('lienzo'), c = lienzo.getContext('2d');
+let W = 1080, H = 1920, U = 1;
+const FORMATOS = {'9:16': [1080, 1920], '1:1': [1080, 1080], '16:9': [1920, 1080]};
+const RITMO = {tranquilo: 1.35, medio: 1, rapido: 0.7}[ESTILO.ritmo] || 1;
+const TONO = ESTILO.colores, FT = ESTILO.fuentes.titulos, FX = ESTILO.fuentes.texto;
+const MAY = s => ESTILO.textos && ESTILO.textos.mayusculas ? String(s).toUpperCase() : String(s);
+
+const limitar = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
+const mezcla = (a, b, p) => a + (b - a) * p;
+const tramo = (t, a, dura) => limitar((t - a) / dura);               // de 0 a 1 entre a y a+dura
+const suave = p => p < .5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2;
+const frena = p => p >= 1 ? 1 : 1 - Math.pow(2, -10 * p);
+const azar = n => { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); };
+const num = (v, dec = 0) => v.toFixed(dec).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+
+function tinta(hex, alfa = 1) {
+  const n = parseInt(hex.slice(1), 16);
+  return `rgba(${n >> 16},${n >> 8 & 255},${n & 255},${alfa})`;
+}
+function funde(a, b, p) {                                             // mezcla dos colores
+  const x = parseInt(a.slice(1), 16), y = parseInt(b.slice(1), 16);
+  return '#' + [16, 8, 0].map(k => Math.round(mezcla(x >> k & 255, y >> k & 255, p)).toString(16).padStart(2, '0')).join('');
+}
+function sobre(hex) {                                                 // claro u oscuro, lo que se lea encima
+  const n = parseInt(hex.slice(1), 16), l = .299 * (n >> 16) + .587 * (n >> 8 & 255) + .114 * (n & 255);
+  const luz = h => { const m = parseInt(h.slice(1), 16); return .299 * (m >> 16) + .587 * (m >> 8 & 255) + .114 * (m & 255); };
+  return [TONO.fondo, TONO.texto, TONO.segundo].sort((a, b) => Math.abs(luz(b) - l) - Math.abs(luz(a) - l))[0];
+}
+/* Zona segura: lo que NO tapan los botones ni el texto de Reels, TikTok o Shorts */
+function zona() {
+  if (H > W) return {x: 84, y: 230, w: W - 84 - 116, h: H - 230 - 400};
+  return {x: W * .07, y: H * .08, w: W * .86, h: H * .84};
+}
+const letra = (px, cual = FT) => { c.font = `${px}px "${cual}", system-ui, sans-serif`; };
+function partir(s, px, ancho, cual) {
+  letra(px, cual); const lineas = []; let l = '';
+  for (const p of String(s).split(/\s+/)) {
+    if (l && c.measureText(l + ' ' + p).width > ancho) { lineas.push(l); l = p; } else l = l ? l + ' ' + p : p;
+  }
+  if (l) lineas.push(l); return lineas;
+}
+/* El tamaño más grande que cabe en una caja: así un texto largo encoge y nunca se corta */
+function encajar(s, ancho, alto, max, cual = FT, inter = 1.02) {
+  let px = max;
+  for (; px > 18; px -= 2) {
+    const l = partir(s, px, ancho, cual);
+    if (l.length * px * inter <= alto && l.every(x => c.measureText(x).width <= ancho)) return {px, lineas: l};
+  }
+  return {px, lineas: partir(s, px, ancho, cual)};
+}
+function escribe(s, x, y, px, {cual = FT, color = TONO.texto, al = 'left', base = 'alphabetic', alfa = 1, aire = 0} = {}) {
+  letra(px, cual); c.save(); c.globalAlpha *= alfa; c.fillStyle = color; c.textAlign = al; c.textBaseline = base;
+  if (aire) c.letterSpacing = aire + 'px'; c.fillText(s, x, y); c.restore();
+}
+function etiqueta(s, x, y, px, {fondo = TONO.texto, color = TONO.fondo, al = 'left', alfa = 1} = {}) {
+  letra(px, FX); const w = c.measureText(s).width + px * 1.1, h = px * 1.75, x0 = al === 'left' ? x : al === 'right' ? x - w : x - w / 2;
+  c.save(); c.globalAlpha *= alfa; c.fillStyle = fondo; c.fillRect(x0, y, w, h);
+  escribe(s, x0 + px * .55, y + h * .53, px, {cual: FX, color, base: 'middle'}); c.restore(); return {x: x0, y, w, h};
+}
+function formato(f) { [W, H] = FORMATOS[f] || FORMATOS['9:16']; U = Math.min(W, H) / 1080; lienzo.width = W; lienzo.height = H; VIDEO.formato = f; }
+/* ───────── 4 · ESCENAS ───────── */
+const P = DATOS, ALTO_MURO = 1.25;
+/* Junta los bordes de las estancias en muros sin repetir y les abre las puertas */
+const MUROS = (() => {
+  const g = {}; const mete = (v, fijo, a, b) => (g[v + '|' + fijo] = g[v + '|' + fijo] || []).push([a, b]);
+  for (const e of P.estancias) { mete(0, e.y, e.x, e.x + e.w); mete(0, e.y + e.h, e.x, e.x + e.w); mete(1, e.x, e.y, e.y + e.h); mete(1, e.x + e.w, e.y, e.y + e.h); }
+  const muros = [];
+  for (const k in g) {
+    const [v, fijo] = k.split('|').map(Number); let u = [];
+    g[k].sort((a, b) => a[0] - b[0]).forEach(([a, b]) => { const z = u[u.length - 1]; if (z && a <= z[1] + 1e-6) z[1] = Math.max(z[1], b); else u.push([a, b]); });
+    for (const p of P.puertas) { const f = v ? p.x : p.y, i = v ? p.y : p.x; if (p.v !== v || Math.abs(f - fijo) > 1e-6) continue;
+      u = u.flatMap(([a, b]) => i >= a && i + p.l <= b ? [[a, i], [i + p.l, b]] : [[a, b]]); }
+    // se parte en tramos cortos para ordenar bien lo de delante y lo de detrás
+    for (const [a, b] of u) { const n = Math.max(1, Math.round((b - a) / 1.2)); for (let j = 0; j < n; j++) { const i = mezcla(a, b, j / n), f = mezcla(a, b, (j + 1) / n); if (f - i > .02) muros.push(v ? [fijo, i, fijo, f] : [i, fijo, f, fijo]); } }
+  }
+  return muros;
+})();
+
+let cam = {};
+function camara(giro, picado, escala, cx, cy) { cam = {s: Math.sin(giro), k: Math.cos(giro), v: Math.sin(picado), h: Math.cos(picado), e: escala, cx, cy}; }
+function punto(x, y, z = 0) {
+  const a = x - P.ancho / 2, b = y - P.fondo / 2, X = a * cam.k - b * cam.s, Y = a * cam.s + b * cam.k;
+  return [cam.cx + X * cam.e, cam.cy + Y * cam.e * cam.v - z * cam.e * cam.h, Y];
+}
+function cara(ptos, relleno, borde, grosor) {
+  c.beginPath(); ptos.forEach((p, i) => i ? c.lineTo(p[0], p[1]) : c.moveTo(p[0], p[1])); c.closePath();
+  if (relleno) { c.fillStyle = relleno; c.fill(); } if (borde) { c.strokeStyle = borde; c.lineWidth = grosor; c.stroke(); }
+}
+function linea(a, b, color, grosor) { c.beginPath(); c.moveTo(a[0], a[1]); c.lineTo(b[0], b[1]); c.strokeStyle = color; c.lineWidth = grosor; c.stroke(); }
+
+function pintar(t) {
+  const z = zona(), vert = H > W, G = 3.2 * U;
+  c.setTransform(1, 0, 0, 1, 0, 0); c.globalAlpha = 1; c.fillStyle = TONO.fondo; c.fillRect(0, 0, W, H);
+  c.lineCap = 'round'; c.lineJoin = 'round';
+  const levanta = suave(tramo(t, 4.7, 1.25 * RITMO)), sol = suave(tramo(t, 5.9, 1.1 * RITMO));
+
+  // cuadrícula fina del papel: se mueve con la cámara
+  const centroX = vert ? W / 2 : W * .66, centroY = vert ? mezcla(930, 862, levanta) : H * .53;
+  const cabe = Math.min((vert ? W * .87 : W * .5) / P.ancho, (vert ? 860 : H * .68) / P.fondo);
+  camara(mezcla(0, -.62, levanta) - .02 * Math.max(0, t - 5), mezcla(Math.PI / 2, .72, levanta), cabe * mezcla(1, vert ? .8 : .92, levanta), centroX, centroY);
+  c.save(); c.globalAlpha = .5 * tramo(t, 0, .8);
+  for (let i = -10; i <= 20; i++) { linea(punto(i, -14), punto(i, 24), tinta(TONO.segundo, .22), 1.5 * U); linea(punto(-12, i), punto(22, i), tinta(TONO.segundo, .22), 1.5 * U); }
+  c.restore();
+
+  // suelo y luz de cada estancia
+  const E = P.estancias, T1 = 2.55, CADA = 2.1 / E.length, activa = t < 4.75 ? Math.floor((t - T1) / CADA) : -1;
+  const planta = tramo(t, 2.1, .5);
+  if (planta > 0) cara([punto(0, 0), punto(P.ancho, 0), punto(P.ancho, P.fondo), punto(0, P.fondo)], tinta(TONO.texto, .06 * planta));
+  E.forEach((e, i) => {
+    const p = tramo(t, T1 + i * CADA, .18), f = i === activa ? 1 : i < activa || t >= 4.75 ? .22 : 0;
+    if (p > 0) cara([punto(e.x, e.y), punto(e.x + e.w, e.y), punto(e.x + e.w, e.y + e.h), punto(e.x, e.y + e.h)], tinta(i === activa ? TONO.acento : TONO.segundo, p * (i === activa ? .95 : f)));
+  });
+
+  // el sol entra por las ventanas de la izquierda y avanza por el suelo
+  if (sol > 0) for (const v of P.ventanas) if (v.v && v.x === 0) {
+    const largo = mezcla(.2, 5.7, sol) * mezcla(1, .9, tramo(t, 7, 3)), cae = .75 * sol;
+    c.save(); c.beginPath(); const s = E[0]; [punto(s.x, s.y), punto(s.x + s.w, s.y), punto(s.x + s.w, s.y + s.h), punto(s.x, s.y + s.h)].forEach((q, i) => i ? c.lineTo(q[0], q[1]) : c.moveTo(q[0], q[1])); c.clip();
+    const a = punto(0, v.y), b = punto(largo, v.y); const g = c.createLinearGradient(a[0], a[1], b[0], b[1]);
+    g.addColorStop(0, tinta(TONO.acento, .95)); g.addColorStop(1, tinta(TONO.acento, .28));
+    cara([punto(0, v.y), punto(largo, v.y + cae), punto(largo, v.y + v.l + cae), punto(0, v.y + v.l)], g); c.restore();
+  }
+
+  // muros y muebles, de atrás adelante
+  const trazo = suave(tramo(t, .15, 1.6 * RITMO)), cosas = [];
+  MUROS.forEach((m, i) => cosas.push({y: punto((m[0] + m[2]) / 2, (m[1] + m[3]) / 2)[2], muro: m, p: limitar(trazo * (MUROS.length + 12) / 12 - (Math.hypot(m[0], m[1]) / 13) * MUROS.length / 12)}));
+  (P.muebles || []).forEach((m, i) => cosas.push({y: punto(m[0] + m[2] / 2, m[1] + m[3] / 2)[2] - .05, mueble: m, p: suave(tramo(t, 2.5 + i * .07, .5))}));
+  cosas.sort((a, b) => a.y - b.y);
+  for (const o of cosas) {
+    if (o.p <= 0) continue;
+    if (o.muro) {
+      const [x1, y1, x2, y2] = o.muro, h = ALTO_MURO * levanta, fx = mezcla(x1, x2, o.p), fy = mezcla(y1, y2, o.p);
+      if (h > .01) cara([punto(x1, y1), punto(x2, y2), punto(x2, y2, h), punto(x1, y1, h)], tinta(funde(TONO.fondo, TONO.segundo, x1 === x2 ? .62 : .36), .9));
+      linea(punto(x1, y1), punto(fx, fy), tinta(TONO.texto, h > .01 ? mezcla(1, .25, levanta) : 1), mezcla(G * 1.9, G * .6, levanta));
+      if (h > .01) linea(punto(x1, y1, h), punto(x2, y2, h), TONO.texto, G * 1.5);
+    } else {
+      const [x, y, w, f, h0] = o.mueble, h = h0 * levanta, q = (a, b, z = h) => punto(a, b, z);
+      c.save(); c.globalAlpha = o.p; const b = tinta(TONO.texto, .75), cuerpo = funde(TONO.fondo, TONO.segundo, .85);
+      if (h > .01) { cara([q(x, y + f, 0), q(x + w, y + f, 0), q(x + w, y + f), q(x, y + f)], funde(cuerpo, TONO.fondo, .35), b, G * .5);
+        cara([q(x, y, 0), q(x, y + f, 0), q(x, y + f), q(x, y)], funde(cuerpo, TONO.fondo, .55), b, G * .5);
+        cara([q(x + w, y, 0), q(x + w, y + f, 0), q(x + w, y + f), q(x + w, y)], funde(cuerpo, TONO.fondo, .55), b, G * .5); }
+      cara([q(x, y), q(x + w, y), q(x + w, y + f), q(x, y + f)], h > .01 ? funde(cuerpo, TONO.texto, .25 * levanta) : null, b, G * .5); c.restore();
+    }
+  }
+  // puertas y ventanas, solo en planta
+  const det = tramo(t, 2, .5) * (1 - tramo(t, 4.7, .4));
+  if (det > 0) { c.save(); c.globalAlpha = det;
+    for (const p of P.puertas) { const a = punto(p.x, p.y), r = p.l * cam.e; c.strokeStyle = TONO.texto; c.lineWidth = G * .5; c.beginPath();
+      if (p.v) { c.moveTo(a[0], a[1]); c.lineTo(a[0] - r, a[1]); c.arc(a[0], a[1], r, Math.PI, Math.PI / 2, true); } else { c.moveTo(a[0], a[1]); c.lineTo(a[0], a[1] + r); c.arc(a[0], a[1], r, Math.PI / 2, 0, true); } c.stroke(); }
+    c.restore(); }
+  const vent = tramo(t, 1.9, .5);
+  for (const v of P.ventanas) { const a = [v.x, v.y], b = v.v ? [v.x, v.y + v.l * vent] : [v.x + v.l * vent, v.y], h = ALTO_MURO * levanta * .72; if (vent > 0) linea(punto(...a, h), punto(...b, h), TONO.acento, G * 2.6); }
+
+  // cotas y nombre de la estancia encendida
+  const cota = suave(tramo(t, 1.7, .7)), quita = 1 - tramo(t, 4.6, .3);
+  if (cota > 0 && quita > 0) { c.save(); c.globalAlpha = Math.min(cota, quita); const a = punto(0, P.fondo), b = punto(P.ancho * cota, P.fondo), y = a[1] + 52 * U, q = (vert ? 32 : 24) * U;
+    linea([a[0], y], [b[0], y], TONO.segundo, G * .6); linea([a[0], y - 14 * U], [a[0], y + 14 * U], TONO.segundo, G * .6); linea([b[0], y - 14 * U], [b[0], y + 14 * U], TONO.segundo, G * .6);
+    const s = num(P.ancho * cota, 1) + ' m'; letra(q, FX); const w = c.measureText(s).width + 30 * U; c.fillStyle = TONO.fondo; c.fillRect((a[0] + b[0]) / 2 - w / 2, y - q, w, q * 2);
+    escribe(s, (a[0] + b[0]) / 2, y, q, {cual: FX, al: 'center', base: 'middle'}); c.restore(); }
+  if (activa >= 0 && activa < E.length) {
+    const e = E[activa], p = punto(e.x + e.w / 2, e.y + e.h / 2), m2 = e.w * e.h, en = encajar(e.nombre, e.w * cam.e * .84, e.h * cam.e * .4, 64 * U), oscuro = sobre(TONO.acento);
+    const alto = en.lineas.length * en.px, q = Math.min(38 * U, en.px * .8), y0 = p[1] - (alto + q * 1.3) / 2;
+    // tapa los muebles de esa estancia para que se lea
+    cara([punto(e.x + .1, e.y + .1), punto(e.x + e.w - .1, e.y + .1), punto(e.x + e.w - .1, e.y + e.h - .1), punto(e.x + .1, e.y + e.h - .1)], TONO.acento);
+    en.lineas.forEach((l, i) => escribe(l, p[0], y0 + en.px * (.82 + i), en.px, {al: 'center', color: oscuro}));
+    escribe(num(m2, 0) + ' m²', p[0], y0 + alto + q, q, {cual: FX, al: 'center', color: oscuro});
+  }
+
+  // titular
+  const tx = z.x, anchoT = vert ? z.w + 40 : W * .34;
+  const titular = (s, a, b, max) => { const e = encajar(MAY(s), anchoT, vert ? 128 : H * .3, max, FT, 1.1), fuera = suave(tramo(t, b, .35));
+    e.lineas.forEach((l, i) => { const p = frena(tramo(t, a + i * .1, .8 * RITMO)), y = z.y + e.px * (.9 + i * 1.08); if (p <= 0 || fuera >= 1) return;
+      c.save(); c.beginPath(); c.rect(0, y - e.px, W, e.px * 1.3); c.clip(); escribe(l, tx, y + (1 - p) * e.px * 1.3 - fuera * e.px * 1.3, e.px); c.restore(); }); };
+  titular(P.titulo, .1, 5.2, 108 * U); titular(P.frase, 5.55, 7.85, 108 * U); titular(P.cierre, 8.15, 99, 108 * U);
+  // aviso: siempre a la vista
+  const av = frena(tramo(t, .35, .7)), qa = (vert ? 32 : 24) * U;
+  c.save(); c.globalAlpha = av; escribe(P.aviso, tx, z.y - qa * .9, qa, {cual: FX, color: TONO.acento}); c.restore();
+
+  // ficha: tres datos con líneas finas
+  const yF = vert ? 1372 : H * .62, wF = (vert ? z.w : W * .34) / P.ficha.length;
+  P.ficha.forEach((f, i) => { const a = 6.15 + i * .38, p = frena(tramo(t, a, .8)); if (p <= 0) return; const x = tx + i * wF, q = Math.min((vert ? 150 : 96) * U, wF * .58);
+    linea([x, yF], [x + (wF - 34 * U) * p, yF], TONO.segundo, G * .7);
+    c.save(); c.beginPath(); c.rect(x - 10, yF + 4, wF, q * 1.5 + 60 * U); c.clip(); c.globalAlpha = p;
+    escribe(num(f.n * p) + (f.ord || ''), x, yF + q * .98 + (1 - p) * 60 * U, q); escribe(f.u, x, yF + q * 1.36 + (1 - p) * 40 * U, (vert ? 38 : 26) * U, {cual: FX, color: TONO.acento}); c.restore(); });
+}
+/* ───────── 5 · ARRANQUE Y MANDOS ───────── */
+window.VIDEO = VIDEO; window.pintar = pintar; window.formato = formato;
+formato(VIDEO.formato);
+window.listo = Promise.all([FT, FX].map(f => document.fonts.load(`80px "${f}"`).catch(() => 0))).then(() => { formato(VIDEO.formato); pintar(0); });
+let andando = false, inicio = 0;
+const barra = document.getElementById('barra'), boton = document.getElementById('ver');
+barra.max = VIDEO.duracion;
+function paso() {
+  if (!andando) return; const t = (performance.now() - inicio) / 1000;
+  if (t >= VIDEO.duracion) { andando = false; boton.textContent = 'Reproducir'; pintar(VIDEO.duracion - .001); return; }
+  barra.value = t; pintar(t); requestAnimationFrame(paso);
+}
+boton.onclick = () => { andando = !andando; boton.textContent = andando ? 'Parar' : 'Reproducir'; inicio = performance.now(); paso(); };
+barra.oninput = () => { andando = false; boton.textContent = 'Reproducir'; pintar(+barra.value); };
+// Guardar vídeo desde el navegador: lo reproduce una vez y lo descarga (si la página lo permite)
+const guardar = document.getElementById('guardar');
+if (!lienzo.captureStream || !window.MediaRecorder) guardar.remove();
+else guardar.onclick = () => {
+  const tipo = ['video/mp4;codecs=avc1.640028', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm'].find(x => MediaRecorder.isTypeSupported(x));
+  const g = new MediaRecorder(lienzo.captureStream(30), {mimeType: tipo, videoBitsPerSecond: 12e6}), trozos = [];
+  g.ondataavailable = e => trozos.push(e.data);
+  g.onstop = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(trozos, {type: tipo})); a.download = 'mi-video.' + (tipo.includes('mp4') ? 'mp4' : 'webm'); a.click(); guardar.textContent = 'Guardar vídeo'; guardar.disabled = false; };
+  guardar.disabled = true; guardar.textContent = 'Grabando…'; andando = false; const t0 = performance.now(); pintar(0); g.start();
+  (function uno() { const t = (performance.now() - t0) / 1000; pintar(Math.min(t, VIDEO.duracion - .001)); barra.value = t; t < VIDEO.duracion + .1 ? requestAnimationFrame(uno) : g.stop(); })();
+};
+document.querySelectorAll('[data-f]').forEach(b => b.onclick = () => { formato(b.dataset.f); pintar(+barra.value); });
+</script>
+</body>
+</html>
