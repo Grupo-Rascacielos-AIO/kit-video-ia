@@ -22,9 +22,13 @@ Formato de tomas.json (rutas absolutas o relativas a la carpeta del tomas.json):
 La toma se escala y se recorta al centro para cubrir todo el cuadro (una toma
 horizontal en un vídeo vertical se recorta por los lados). Se usa siempre el
 audio del vídeo principal; el sonido de la toma no se oye.
+
+Si junto al vídeo está su <video>.palabras.json (lo deja montar.py de la skill editar-video), lo copia al lado
+del vídeo nuevo para poder ponerle los subtítulos después: los tiempos son los mismos.
 """
 import argparse
 import json
+import shutil
 import sys
 from pathlib import Path
 
@@ -217,6 +221,9 @@ def main():
     if salida == video:
         comun.salir("La salida no puede ser el mismo archivo que el vídeo original.")
     renderizar(ffmpeg, video, principal, tomas, salida, a.calidad, est)
+    palabras, copia = video.with_suffix(".palabras.json"), salida.with_suffix(".palabras.json")
+    if palabras.exists() and palabras != copia:
+        shutil.copyfile(palabras, copia)
     final = info_video(ffprobe, salida)
     print(f"\nListo: {salida}")
     print(f"  Duración: {final['duracion']:.2f} s (original {principal['duracion']:.2f} s)")

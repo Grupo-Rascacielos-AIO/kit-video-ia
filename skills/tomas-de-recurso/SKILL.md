@@ -70,7 +70,7 @@ Enseña la lista entera antes de aplicar. Nada se borra: lo dudoso va a `_revisa
 6. Mira tres fotogramas: uno dentro de cada toma y uno justo después.
 
 **Cuántas:** depende de su estilo y de lo que cuente. Como guía, que se le vea la cara al empezar y al despedirse, y que ninguna toma esté de adorno.
-Los subtítulos van **después** de las tomas, para que no los tapen.
+Los subtítulos van **después** de las tomas, para que no los tapen: el `subtitulos.py` de `editar-video` se usa directamente sobre el vídeo con tomas (`poner-tomas.py` le deja al lado el `.palabras.json` que necesita).
 
 ## Reglas
 - Nunca borrar. Nunca mover sin enseñar antes la lista.
